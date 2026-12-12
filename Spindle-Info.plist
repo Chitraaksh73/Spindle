@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Spindle plays the songs, albums and playlists in your Apple Music library.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>SourceSans3-Regular.ttf</string>
+		<string>SourceSans3-Bold.ttf</string>
+		<string>SpaceGrotesk-Regular.ttf</string>
+		<string>SpaceGrotesk-Bold.ttf</string>
+		<string>Fraunces-Regular.ttf</string>
+		<string>Fraunces-Bold.ttf</string>
+		<string>Silkscreen-Regular.ttf</string>
+		<string>Silkscreen-Bold.ttf</string>
+	</array>
+</dict>
+</plist>
