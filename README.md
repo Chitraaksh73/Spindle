@@ -5,10 +5,20 @@
 **Your iPhone, as an iPod Classic.**
 Spin a real click wheel to play your Apple Music library.
 
-<img src="docs/images/hero.png" alt="Spindle on three iPhones in Graphite, Twilight and Ocean" width="780">
+<img src="docs/images/hero.png" alt="Spindle in Black, Bordeaux, Twilight, Ocean and Silver" width="780">
 
 [Install](#install) · [How to use](#how-to-use) · [Make it yours](#make-it-yours) · [Lock it](#lock-it-like-a-real-ipod) · [Help](#help)
 
+**Two ways to install:** build it free with Xcode ([step-by-step below](#install)), or **sideload** [`Spindle.ipa`](../../releases/latest) with Sideloadly, AltStore or any sideloading tool.
+
+</div>
+
+---
+
+## A look around
+
+<div align="center">
+<img src="docs/images/screens.png" alt="Spindle's home screen with album art, Music menu, Search with the letter wheel, and Font settings" width="780">
 </div>
 
 ---
