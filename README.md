@@ -28,6 +28,8 @@ Setup takes about 20 minutes, plus the time it takes to download Xcode.
 
 You'll use **Xcode**, Apple's own free app for building iPhone apps. Your iPhone and your Apple ID stay with Apple the whole time.
 
+> 💡 **Already sideload apps** with Sideloadly, AltStore or similar? Grab the unsigned **`Spindle.ipa`** from [Releases](../../releases/latest) and install it with your tool. Everyone else, follow the steps below.
+
 ### Step 1 · Get Xcode
 
 On your Mac, open the **App Store**, search for **Xcode**, and click **Get**.
