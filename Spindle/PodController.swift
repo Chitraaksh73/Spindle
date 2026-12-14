@@ -26,6 +26,13 @@ enum MenuAction {
     case none
 }
 
+/// Where a Cover Flow cover gets its picture.
+enum CoverArt {
+    case song(Song)
+    case album(Album)
+    case blank
+}
+
 struct MenuItem {
     var title: String
     var detail: String? = nil
@@ -34,6 +41,7 @@ struct MenuItem {
     var check: Bool = false
     var swatch: BodyFinish? = nil
     var preview: PodFont? = nil
+    var art: CoverArt? = nil
     var action: MenuAction = .none
 }
 
@@ -66,6 +74,8 @@ final class PodController: ObservableObject {
     @Published private(set) var keyIndex = 0
     @Published private(set) var searchFocus: SearchFocus = .keys
     @Published var pickTarget: PickTarget?
+    @Published private(set) var showLyrics = false
+    @Published private(set) var lyricsManual: Int?
 
     @Published private(set) var themeIndex: Int {
         didSet { UserDefaults.standard.set(themeIndex, forKey: "spindle.theme") }
@@ -88,9 +98,11 @@ final class PodController: ObservableObject {
     let library: MusicLibrary
     let player: PodPlayer
     let volume: SystemVolume
+    let lyrics = LyricsStore()
 
     private var bag = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
+    private var lyricsResume: Task<Void, Never>?
     private let tickHaptic = UISelectionFeedbackGenerator()
     private let pressHaptic = UIImpactFeedbackGenerator(style: .rigid)
 
@@ -112,6 +124,7 @@ final class PodController: ObservableObject {
         library.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
         player.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
         volume.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
+        lyrics.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
 
         // The hold switch mirrors Guided Access: on = locked (knob right), off = unlocked (knob left).
         NotificationCenter.default.publisher(for: UIAccessibility.guidedAccessStatusDidChangeNotification)
@@ -152,7 +165,7 @@ final class PodController: ObservableObject {
         case .body: return "Body"
         case .custom: return "Custom"
         case .font: return "Font"
-        case .nowPlaying: return "Now Playing"
+        case .nowPlaying: return showLyrics ? "Lyrics" : "Now Playing"
         }
     }
 
@@ -205,11 +218,15 @@ final class PodController: ObservableObject {
             return library.artists.map { MenuItem(title: $0, chevron: true, action: .push(.albums(artist: $0))) }
 
         case .albums(let artist):
-            let albums = library.albums(by: artist)
+            let albums = artist.map { name in library.albums.filter { $0.songs.contains { $0.artist == name } } } ?? library.albums
             if albums.isEmpty { return emptyLibrary }
-            var list = albums.map { MenuItem(title: $0, chevron: true, action: .push(.songs(artist: artist, album: $0, playlist: nil))) }
-            if artist != nil {
-                list.insert(MenuItem(title: "All Songs", chevron: true, action: .push(.songs(artist: artist, album: nil, playlist: nil))), at: 0)
+            var list = albums.map {
+                MenuItem(title: $0.title, subtitle: $0.artist, chevron: true, art: .album($0),
+                         action: .push(.songs(artist: artist, album: $0.title, playlist: nil)))
+            }
+            if let artist {
+                list.insert(MenuItem(title: "All Songs", subtitle: artist, chevron: true, art: .blank,
+                                     action: .push(.songs(artist: artist, album: nil, playlist: nil))), at: 0)
             }
             return list
 
@@ -221,7 +238,7 @@ final class PodController: ObservableObject {
                 songs = library.songs(artist: artist, album: album)
             }
             if songs.isEmpty { return emptyLibrary }
-            return songs.enumerated().map { i, s in MenuItem(title: s.title, action: .play(songs, i)) }
+            return songs.enumerated().map { i, s in MenuItem(title: s.title, subtitle: s.artist, art: .song(s), action: .play(songs, i)) }
 
         case .search:
             let results = searchResults
@@ -271,6 +288,10 @@ final class PodController: ObservableObject {
         let screen = top.screen
         if screen == .nowPlaying {
             guard player.current != nil else { return }
+            if showLyrics {
+                scrollLyrics(step)
+                return
+            }
             if scrubbing {
                 player.seek(by: Double(step))
             } else {
@@ -290,7 +311,11 @@ final class PodController: ObservableObject {
         let current = min(top.selection, count - 1)
         let new = max(0, min(count - 1, current + step))
         guard new != top.selection else { return }
-        stack[stack.count - 1].selection = new
+        if isCoverFlow(screen) {
+            withAnimation(.easeOut(duration: 0.25)) { stack[stack.count - 1].selection = new }
+        } else {
+            stack[stack.count - 1].selection = new
+        }
         tick()
     }
 
@@ -331,7 +356,13 @@ final class PodController: ObservableObject {
     private func select() {
         let screen = top.screen
         if screen == .nowPlaying {
-            if player.current != nil { scrubbing.toggle() }
+            // Centre press toggles scrubbing (or closes lyrics); hold the centre for lyrics.
+            guard player.current != nil else { return }
+            if showLyrics {
+                closeLyrics()
+            } else {
+                scrubbing.toggle()
+            }
             return
         }
         if screen == .search && searchFocus == .keys {
@@ -391,6 +422,92 @@ final class PodController: ObservableObject {
         let hex = HexColor.hex(color)
         if which == 1 { custom.c1 = hex } else { custom.c2 = hex }
         themeIndex = -1
+    }
+
+    // MARK: - Cover Flow
+
+    /// Song and album lists show as Cover Flow (once the library has loaded).
+    func isCoverFlow(_ screen: Screen) -> Bool {
+        switch screen {
+        case .songs, .albums: return items(for: screen).contains { $0.art != nil }
+        default: return false
+        }
+    }
+
+    func tapCover(_ index: Int) {
+        if index == top.selection {
+            tapRow(index)
+        } else {
+            thunk()
+            withAnimation(.easeOut(duration: 0.3)) { stack[stack.count - 1].selection = index }
+        }
+    }
+
+    // MARK: - Lyrics
+
+    /// Long press on the centre button: show or hide lyrics on Now Playing.
+    @discardableResult
+    func longPressCenter() -> Bool {
+        guard top.screen == .nowPlaying, player.current != nil else { return false }
+        pressHaptic.impactOccurred(intensity: 1)
+        pressHaptic.prepare()
+        if showLyrics { closeLyrics() } else { openLyrics() }
+        return true
+    }
+
+    func tapNowPlayingArt() {
+        thunk()
+        openLyrics()
+    }
+
+    private func openLyrics() {
+        guard let song = player.current else { return }
+        scrubbing = false
+        lyricsManual = nil
+        lyrics.load(song)
+        withAnimation(.easeInOut(duration: 0.2)) { showLyrics = true }
+    }
+
+    private func closeLyrics() {
+        lyricsResume?.cancel()
+        lyricsManual = nil
+        withAnimation(.easeInOut(duration: 0.2)) { showLyrics = false }
+    }
+
+    /// Called when the song changes while lyrics are on screen.
+    func loadLyrics(for song: Song) {
+        lyricsResume?.cancel()
+        lyricsManual = nil
+        lyrics.load(song)
+    }
+
+    /// The line being sung right now (timed lyrics only).
+    func lyricsLine(at time: Double) -> Int? {
+        guard lyrics.state == .synced else { return nil }
+        var found: Int?
+        for line in lyrics.lines {
+            guard let t = line.time else { continue }
+            if t <= time + 0.25 { found = line.id } else { break }
+        }
+        return found
+    }
+
+    /// Spinning scrolls the lyrics by hand; timed lyrics snap back 1.5 s after you stop.
+    private func scrollLyrics(_ step: Int) {
+        let count = lyrics.lines.count
+        guard count > 0 else { return }
+        let base = lyricsManual ?? lyricsLine(at: player.currentTime) ?? 0
+        let n = max(0, min(count - 1, base + step))
+        guard n != lyricsManual else { return }
+        lyricsManual = n
+        tick()
+        lyricsResume?.cancel()
+        guard lyrics.state == .synced else { return }
+        lyricsResume = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.lyricsManual = nil
+        }
     }
 
     // MARK: - Search
@@ -471,6 +588,8 @@ final class PodController: ObservableObject {
     private func push(_ screen: Screen) {
         if top.screen == screen { return }
         scrubbing = false
+        showLyrics = false
+        lyricsManual = nil
         if screen == .search { searchFocus = .keys }
         move(forward: true) { [weak self] in
             self?.stack.append(Entry(screen: screen))
@@ -481,6 +600,10 @@ final class PodController: ObservableObject {
         dismissKeyboard()
         if top.screen == .search && searchFocus == .results {
             searchFocus = .keys
+            return
+        }
+        if top.screen == .nowPlaying && showLyrics {
+            closeLyrics()
             return
         }
         guard stack.count > 1 else { return }

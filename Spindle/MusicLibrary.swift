@@ -10,6 +10,7 @@ struct Song: Identifiable {
     let album: String
     let duration: Double
     let track: Int
+    let albumID: UInt64
 
     init(_ item: MPMediaItem) {
         self.item = item
@@ -19,12 +20,20 @@ struct Song: Identifiable {
         album = Song.clean(item.albumTitle, "Unknown Album")
         duration = item.playbackDuration
         track = item.albumTrackNumber
+        albumID = item.albumPersistentID
     }
 
     private static func clean(_ s: String?, _ fallback: String) -> String {
         guard let s, !s.trimmingCharacters(in: .whitespaces).isEmpty else { return fallback }
         return s
     }
+}
+
+struct Album: Identifiable {
+    let id: UInt64
+    let title: String
+    let artist: String
+    let songs: [Song]
 }
 
 struct Playlist {
@@ -41,10 +50,12 @@ final class MusicLibrary: ObservableObject {
     @Published private(set) var songs: [Song] = []
     @Published private(set) var playlists: [Playlist] = []
     @Published private(set) var artists: [String] = []
+    @Published private(set) var albums: [Album] = []
     @Published private(set) var coverArt: UIImage?
     @Published private(set) var isLoading = false
 
     private var observer: NSObjectProtocol?
+    private let artCache = NSCache<NSNumber, UIImage>()
 
     init() {
         access = MusicLibrary.map(MPMediaLibrary.authorizationStatus())
@@ -98,6 +109,18 @@ final class MusicLibrary: ObservableObject {
             }
             let artists = Array(Set(all.map(\.artist))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
 
+            var grouped: [UInt64: [Song]] = [:]
+            for song in all { grouped[song.albumID, default: []].append(song) }
+            let albums: [Album] = grouped.map { id, list in
+                let sorted = list.sorted { a, b in
+                    if a.track != b.track, a.track > 0, b.track > 0 { return a.track < b.track }
+                    return a.title.localizedStandardCompare(b.title) == .orderedAscending
+                }
+                let first = sorted[0]
+                let artist = first.item.albumArtist.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? first.artist
+                return Album(id: id, title: first.album, artist: artist, songs: sorted)
+            }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+
             var cover: UIImage?
             for song in all.prefix(60) {
                 if let img = song.item.artwork?.image(at: CGSize(width: 400, height: 400)) { cover = img; break }
@@ -109,6 +132,8 @@ final class MusicLibrary: ObservableObject {
                 self.songs = finalSongs
                 self.playlists = playlists
                 self.artists = artists
+                self.albums = albums
+                self.artCache.removeAllObjects()
                 self.coverArt = finalCover
                 self.isLoading = false
             }
@@ -116,6 +141,26 @@ final class MusicLibrary: ObservableObject {
     }
 
     // MARK: - Browsing
+
+    /// Cover art for Cover Flow, cached per album so spinning stays smooth.
+    func artwork(for art: CoverArt) -> UIImage? {
+        let id: UInt64
+        let items: [MPMediaItem]
+        switch art {
+        case .song(let song): id = song.albumID; items = [song.item]
+        case .album(let album): id = album.id; items = album.songs.prefix(4).map(\.item)
+        case .blank: return nil
+        }
+        let key = NSNumber(value: id)
+        if let img = artCache.object(forKey: key) { return img }
+        for item in items {
+            if let img = item.artwork?.image(at: CGSize(width: 300, height: 300)) {
+                artCache.setObject(img, forKey: key)
+                return img
+            }
+        }
+        return nil
+    }
 
     func albums(by artist: String?) -> [String] {
         let source = artist.map { name in songs.filter { $0.artist == name } } ?? songs

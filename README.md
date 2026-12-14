@@ -125,14 +125,22 @@ Everything works with your thumb on the wheel, just like the real thing.
 |---|---|
 | **Scroll** through a menu | Spin the wheel. Clockwise goes down. |
 | **Open** something | Press the **centre button**, or tap the row on the screen |
+| **Flip through covers** | Albums and song lists show as **Cover Flow**. Spin to slide through the covers, then press the centre button (or tap the middle cover) to open or play it. Tap a side cover to jump to it. |
 | **Go back** | Press **MENU** |
 | **Play / pause** | Press **▶❚❚** at the bottom of the wheel |
 | **Next / previous song** | Press **⏭** or **⏮** |
 | **Change the volume** | On *Now Playing*, spin the wheel |
 | **Jump to a part of a song** | On *Now Playing*, tap or drag the time bar |
 | **Fine-tune where you are in a song** | On *Now Playing*, press the centre button, then spin. Each click moves 1 second. |
+| **See live lyrics** | On *Now Playing*, **hold the centre button**, or tap the album art. The lyrics scroll with the song; spin to scroll them yourself. Hold again or press **MENU** to go back. |
 | **Find a song** | Home → **Search**. Tap the box to type, or spin through the letters and press the centre button |
 | **See what's playing** | On the home screen, tap the album cover on the right |
+
+<img src="docs/images/coverflow.png" alt="Cover Flow: album covers in a 3D row, spin to flip through them" width="780">
+
+<img src="docs/images/lyrics.png" alt="Live lyrics: hold the centre button on Now Playing, lines light up as the song plays" width="780">
+
+When **Shuffle** or **Repeat** is on, a small icon shows in the top bar. The battery turns **green** while charging, **yellow** in Low Power Mode and **red** when it's low.
 
 Your music keeps playing when you lock the phone or open another app. The lock screen, Control Center and AirPods controls all work too.
 
@@ -205,6 +213,12 @@ Songs you haven't downloaded stream from Apple Music, which needs an active Appl
 </details>
 
 <details>
+<summary><b>Lyrics say "No lyrics found"</b></summary>
+
+Apple doesn't let other apps use Apple Music's lyrics, so Spindle gets them from <a href="https://lrclib.net">LRCLIB</a>, a free, volunteer-made lyrics library. Popular songs are usually there; some songs, especially regional ones, aren't yet. Lyrics need an internet connection the first time you open them for a song.
+</details>
+
+<details>
 <summary><b>The wheel doesn't change the volume</b></summary>
 
 The wheel only controls volume on the <i>Now Playing</i> screen. Everywhere else it scrolls. Also check your iPhone isn't on silent.
@@ -220,10 +234,13 @@ SwiftUI, iOS 16+. Playback runs through `MPMusicPlayerController.applicationQueu
 |---|---|
 | `PodController.swift` | Menus, navigation, wheel input, settings |
 | `ClickWheel.swift` | Rotation and button detection, wheel drawing |
-| `LCDView.swift` | The screen: menus, search, now playing |
+| `LCDView.swift` | The screen: menus, Cover Flow, search, now playing, lyrics |
+| `Lyrics.swift` | Finds timed lyrics on LRCLIB |
 | `MusicLibrary.swift` / `PodPlayer.swift` | Apple Music library and playback |
 | `Theme.swift` | Body finishes, wheel tint, fonts |
 | `ContentView.swift` | Layout from iPod Classic proportions |
+
+**Privacy:** Spindle has no account, no ads and no tracking. The only thing it sends anywhere is the playing song's title, artist, album and length to [lrclib.net](https://lrclib.net), and only when you open its lyrics.
 
 ---
 

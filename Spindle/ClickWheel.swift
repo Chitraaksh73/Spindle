@@ -10,6 +10,8 @@ struct ClickWheel: View {
     @State private var accumulated: Double = 0
     @State private var travel: Double = 0
     @State private var startZone: WheelZone?
+    @State private var holdTask: Task<Void, Never>?
+    @State private var holdFired = false
 
     private let stepAngle = Double.pi / 12            // one tick every 15°
     private var r: CGFloat { diameter / 2 }
@@ -94,6 +96,17 @@ struct ClickWheel: View {
                     travel = 0
                     startZone = zone(at: value.startLocation)
                     lastAngle = angle(of: value.location)
+                    holdFired = false
+                    holdTask?.cancel()
+                    if startZone == .center {
+                        // Hold the centre for half a second = long press.
+                        holdTask = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 500_000_000)
+                            guard !Task.isCancelled, startZone == .center else { return }
+                            // Only Now Playing uses a long press; elsewhere letting go still selects.
+                            holdFired = pod.longPressCenter()
+                        }
+                    }
                     return
                 }
                 guard startZone != .center else { return }
@@ -112,7 +125,9 @@ struct ClickWheel: View {
             }
             .onEnded { value in
                 let moved = hypot(value.location.x - value.startLocation.x, value.location.y - value.startLocation.y)
-                if moved < 14, travel < 0.2, let z = startZone { pod.press(z) }
+                holdTask?.cancel()
+                if !holdFired, moved < 14, travel < 0.2, let z = startZone { pod.press(z) }
+                holdFired = false
                 lastAngle = nil
                 startZone = nil
             }

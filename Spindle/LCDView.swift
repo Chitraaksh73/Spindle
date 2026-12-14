@@ -20,6 +20,13 @@ struct LCDView: View {
                         SearchView(k: k, entry: entry)
                     case .main:
                         MainMenuView(k: k, entry: entry)
+                    case .songs, .albums:
+                        if pod.isCoverFlow(entry.screen) {
+                            CoverFlowView(k: k, items: pod.items(for: entry.screen), selection: entry.selection)
+                        } else {
+                            MenuList(k: k, items: pod.items(for: entry.screen), selection: entry.selection,
+                                     showSelection: true, rows: 7, rowHeight: 36, font: pod.font) { pod.tapRow($0) }
+                        }
                     default:
                         MenuList(k: k, items: pod.items(for: entry.screen), selection: entry.selection,
                                  showSelection: true, rows: 7, rowHeight: 36, font: pod.font) { pod.tapRow($0) }
@@ -70,7 +77,17 @@ struct HeaderBar: View {
                     .lineLimit(1)
                     .frame(maxWidth: 120 * k, alignment: .leading)
                 Spacer(minLength: 0)
-                HStack(spacing: 6 * k) {
+                HStack(spacing: 5 * k) {
+                    if pod.player.shuffle {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 9 * k, weight: .bold))
+                            .foregroundColor(Color(white: 0.07))
+                    }
+                    if pod.player.repeatMode != .off {
+                        Image(systemName: pod.player.repeatMode == .one ? "repeat.1" : "repeat")
+                            .font(.system(size: 9 * k, weight: .bold))
+                            .foregroundColor(Color(white: 0.07))
+                    }
                     if pod.player.current != nil {
                         Image(systemName: pod.player.isPlaying ? "play.fill" : "pause.fill")
                             .font(.system(size: 9 * k, weight: .bold))
@@ -96,22 +113,28 @@ struct BatteryIcon: View {
     let k: CGFloat
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { _ in
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
             let level = UIDevice.current.batteryLevel
             let fraction = CGFloat(level < 0 ? 1 : level)
             let state = UIDevice.current.batteryState
             let charging = state == .charging || state == .full
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            // Same colours as the iPhone: yellow in Low Power Mode, green while charging, red when low.
+            let fill: Color = lowPower ? Color(red: 1, green: 0.8, blue: 0)
+                : charging ? Color(red: 0.2, green: 0.78, blue: 0.35)
+                : fraction < 0.2 ? Color(red: 1, green: 0.23, blue: 0.19)
+                : Color(white: 0.56)
             HStack(spacing: 0.5 * k) {
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 2 * k).stroke(Color(white: 0.4), lineWidth: 1 * k)
                     RoundedRectangle(cornerRadius: 1 * k)
-                        .fill(fraction < 0.2 && !charging ? Color.red : Color(white: 0.56))
+                        .fill(fill)
                         .frame(width: max(1, 20 * k * fraction), height: 7 * k)
                         .padding(.leading, 2 * k)
                     if charging {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: 7 * k, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(lowPower ? Color.black.opacity(0.75) : .white)
                             .frame(width: 24 * k)
                     }
                 }
@@ -242,6 +265,78 @@ struct ArtTile: View {
     }
 }
 
+// MARK: - Cover Flow
+
+struct CoverFlowView: View {
+    @EnvironmentObject var pod: PodController
+    let k: CGFloat
+    let items: [MenuItem]
+    let selection: Int
+
+    var body: some View {
+        let sel = min(selection, max(items.count - 1, 0))
+        let lo = max(0, sel - 4)
+        let hi = min(items.count - 1, sel + 4)
+        let size: CGFloat = 136 * k
+        ZStack {
+            Color.black
+            ForEach(lo...hi, id: \.self) { i in
+                let o: Int = i - sel
+                let side: CGFloat = CGFloat(o.signum())
+                let x: CGFloat = o == 0 ? 160 * k : 160 * k + side * (84 + 28 * CGFloat(abs(o))) * k
+                let tilt: Double = o > 0 ? -68 : (o < 0 ? 68 : 0)
+                let image: UIImage? = items[i].art.flatMap { pod.library.artwork(for: $0) }
+                ReflectedCover(image: image, size: size)
+                    .contentShape(Rectangle())
+                    .onTapGesture { pod.tapCover(i) }
+                    .rotation3DEffect(.degrees(tilt), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+                    .scaleEffect(o == 0 ? 1 : 0.92)
+                    .position(x: x, y: 98 * k)
+                    .opacity(abs(o) > 3 ? 0 : 1)
+                    .allowsHitTesting(abs(o) <= 3)
+                    .zIndex(Double(100 - abs(o)))
+            }
+            VStack(spacing: 1 * k) {
+                Text(items[sel].title)
+                    .font(pod.font.font(14 * k, bold: true))
+                    .foregroundColor(.white)
+                if let sub = items[sel].subtitle {
+                    Text(sub)
+                        .font(pod.font.font(12 * k, bold: false))
+                        .foregroundColor(Color(white: 0.67))
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 16 * k)
+            .frame(width: 320 * k)
+            .position(x: 160 * k, y: 207 * k)
+            .zIndex(200)
+            .allowsHitTesting(false)
+        }
+        .frame(width: 320 * k, height: 252 * k)
+        .clipped()
+        .animation(.easeOut(duration: 0.25), value: sel)
+    }
+}
+
+struct ReflectedCover: View {
+    let image: UIImage?
+    let size: CGFloat
+
+    var body: some View {
+        ArtTile(image: image, size: size)
+            .overlay(alignment: .top) {
+                ArtTile(image: image, size: size)
+                    .scaleEffect(x: 1, y: -1)
+                    .frame(height: size * 0.55, alignment: .top)
+                    .clipped()
+                    .mask(LinearGradient(colors: [Color.black.opacity(0.32), Color.clear], startPoint: .top, endPoint: .bottom))
+                    .offset(y: size + 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 // MARK: - Search
 
 struct SearchView: View {
@@ -342,14 +437,16 @@ struct NowPlayingView: View {
     let k: CGFloat
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
             content
         }
     }
 
     @ViewBuilder private var content: some View {
         let player = pod.player
-        if let song = player.current {
+        if let song = player.current, pod.showLyrics {
+            LyricsPane(k: k, song: song)
+        } else if let song = player.current {
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(player.index + 1) of \(player.queue.count)\(pod.scrubbing ? " · scrubbing" : "")")
                     .font(pod.font.font(12 * k, bold: false))
@@ -360,6 +457,8 @@ struct NowPlayingView: View {
                     ReflectedArt(image: player.artwork, size: 128 * k)
                         .frame(width: 136 * k, height: 172 * k, alignment: .topLeading)
                         .padding(.top, 4 * k)
+                        .contentShape(Rectangle())
+                        .onTapGesture { pod.tapNowPlayingArt() }
                     VStack(alignment: .leading, spacing: 3 * k) {
                         Text(song.title).font(pod.font.font(15 * k, bold: true)).lineLimit(2)
                         Text(song.artist).font(pod.font.font(14 * k, bold: false)).lineLimit(1)
@@ -410,6 +509,116 @@ struct NowPlayingView: View {
         guard t.isFinite else { return "0:00" }
         let s = max(0, Int(t.rounded(.down)))
         return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+// MARK: - Lyrics
+
+struct LyricsPane: View {
+    @EnvironmentObject var pod: PodController
+    let k: CGFloat
+    let song: Song
+
+    var body: some View {
+        // Own clock: redraws 4× a second so the time and the sung line keep moving.
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            pane
+        }
+        .task(id: song.id) { pod.loadLyrics(for: song) }
+    }
+
+    @ViewBuilder private var pane: some View {
+        let store = pod.lyrics
+        let player = pod.player
+        let synced = store.state == .synced
+        let now = player.currentTime
+        let current: Int? = synced ? pod.lyricsLine(at: now) : nil
+        let focus: Int = pod.lyricsManual ?? current ?? 0
+        VStack(spacing: 0) {
+            HStack(spacing: 10 * k) {
+                ArtTile(image: player.artwork, size: 56 * k)
+                    .contentShape(Rectangle())
+                    .onTapGesture { pod.tapNowPlayingArt() }
+                VStack(alignment: .leading, spacing: 2 * k) {
+                    Text(song.title).font(pod.font.font(15 * k, bold: true)).foregroundColor(Color(white: 0.07))
+                    Text(song.artist).font(pod.font.font(14 * k, bold: false)).foregroundColor(Color(white: 0.2))
+                    Text(song.album).font(pod.font.font(13 * k, bold: false)).foregroundColor(Color(white: 0.5))
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12 * k)
+            .frame(height: 74 * k)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color(white: 0.89)).frame(height: 1) }
+
+            Group {
+                if synced || store.state == .plain {
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 9 * k) {
+                                ForEach(store.lines) { line in
+                                    let on = line.id == current
+                                    Text(line.text)
+                                        .font(pod.font.font((on ? 16 : 14) * k, bold: on))
+                                        .foregroundColor(lineColor(id: line.id, current: current, synced: synced))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .id(line.id)
+                                }
+                            }
+                            .padding(.horizontal, 14 * k)
+                            .padding(.vertical, 60 * k)
+                            .animation(.easeInOut(duration: 0.25), value: current)
+                        }
+                        .scrollDisabled(true)
+                        .onAppear { proxy.scrollTo(focus, anchor: .center) }
+                        .onChange(of: focus) { f in
+                            withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(f, anchor: .center) }
+                        }
+                    }
+                } else {
+                    Text(message(store.state))
+                        .font(pod.font.font(14 * k, bold: false))
+                        .foregroundColor(Color(white: 0.55))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 20 * k)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+
+            let duration = max(player.duration, 0.01)
+            let shown = pod.barDrag?.kind == .time ? pod.barDrag!.fraction * duration : now
+            HStack(spacing: 8 * k) {
+                Text(NowPlayingView.format(shown)).frame(width: 38 * k, alignment: .leading)
+                PodBar(k: k, fraction: shown / duration, diamond: false) { f, end in
+                    pod.dragBar(.time, fraction: f, ended: end)
+                }
+                Text("-" + NowPlayingView.format(duration - shown)).frame(width: 42 * k, alignment: .trailing)
+            }
+            .font(pod.font.font(13 * k, bold: true).monospacedDigit())
+            .foregroundColor(Color(white: 0.1))
+            .frame(height: 24 * k)
+            .padding(.horizontal, 12 * k)
+            .padding(.bottom, 9 * k)
+        }
+    }
+
+    private func lineColor(id: Int, current: Int?, synced: Bool) -> Color {
+        guard synced else { return Color(white: 0.1) }
+        guard let current else { return Color(white: 0.6) }
+        if id == current { return Color(white: 0.07) }
+        return id < current ? Color(white: 0.8) : Color(white: 0.6)
+    }
+
+    private func message(_ state: LyricsState) -> String {
+        switch state {
+        case .idle, .loading: return "Finding lyrics…"
+        case .instrumental: return "Instrumental"
+        case .failed: return "Couldn't load lyrics.\nCheck your internet."
+        default: return "No lyrics found"
+        }
     }
 }
 
